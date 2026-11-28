@@ -16,7 +16,7 @@ Optional extras:
 | `fast`    | numba         | JIT-compiled radiation kernels           |
 | `plot`    | matplotlib    | SED and evolution plotting               |
 | `fit`     | emcee, corner | MCMC fitting                             |
-| `gammapy` | gammapy       | the `PWNSpectralModel` adapter           |
+| `gammapy` | gammapy       | the `ViperSpectralModel` adapter           |
 | `nested`  | ultranest     | nested-sampling fits                     |
 | `all`     | all of the above |                                       |
 

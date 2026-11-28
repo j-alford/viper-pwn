@@ -25,7 +25,7 @@ Package structure
     ├── nested.py         Nested-sampling with UltraNest
     ├── source.py         Source files: one file that describes a fit
     ├── plotting/         SED, particle-spectrum, movie, and corner plots
-    ├── gammapy.py        PWNSpectralModel for gammapy fitting
+    ├── gammapy.py        ViperSpectralModel for gammapy fitting
     ├── scalar_params.py  Scalar-dataclass API (PWNScalarParams) for one-off runs
     └── data/
         ├── psrcat.db                       ATNF pulsar catalogue
@@ -56,14 +56,17 @@ from .scalar_params import PWNScalarParams
 
 # Gammapy integration (optional); resolved lazily via PEP 562.
 def __getattr__(name):
+    if name == "ViperSpectralModel":
+        from .gammapy import ViperSpectralModel
+        return ViperSpectralModel
     if name == "PWNSpectralModel":
-        from .gammapy import PWNSpectralModel
-        return PWNSpectralModel
+        from . import gammapy
+        return gammapy.__getattr__(name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__():
-    return sorted(set(globals()) | {"PWNSpectralModel"})
+    return sorted(set(globals()) | {"ViperSpectralModel"})
 
 __all__ = [
     "PWNModel",
@@ -77,7 +80,7 @@ __all__ = [
     "SpectralGrid",
     "make_log_grid",
     "PWNScalarParams",
-    "PWNSpectralModel",
+    "ViperSpectralModel",
     "run_mcmc",
     "build_fit_spec",
     "log_probability",

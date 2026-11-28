@@ -182,14 +182,14 @@ sampler, spec = run_mcmc(model, observables, nwalkers=32, nsteps=2000, n_cores=8
 
 ## Gammapy
 
-`PWNSpectralModel` wraps the model as a gammapy `SpectralModel`, so it
+`ViperSpectralModel` wraps the model as a gammapy `SpectralModel`, so it
 can be fit with gammapy's datasets and `Fit`:
 
 ```python
 import astropy.units as u
-from viper.gammapy import PWNSpectralModel
+from viper.gammapy import ViperSpectralModel
 
-model = PWNSpectralModel(
+model = ViperSpectralModel(
     period=0.136, p_dot=7.5112e-13,
     esn=0.95, mej=21.0, n_ism=0.008, distance=6223.0,
     braking_index=1.9, tau_sd=3574.0, eta_b=0.0024,
@@ -200,7 +200,7 @@ model.distance.frozen = True
 model.plot(energy_bounds=[1e-7, 100] * u.TeV)
 ```
 
-`PWNSpectralModel.for_cta1()` and `.for_g54()` are preconfigured
+`ViperSpectralModel.for_cta1()` and `.for_g54()` are preconfigured
 examples.  Results are cached, so repeated evaluations at unchanged
 parameters (as in gammapy's numerical integration) are free.
 

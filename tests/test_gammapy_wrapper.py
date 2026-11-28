@@ -9,11 +9,11 @@ import astropy.units as u
 
 from viper import constants as C
 from viper.model import PWNModel
-from viper.gammapy import PWNSpectralModel
+from viper.gammapy import ViperSpectralModel
 
 
 def _build_pair():
-    """PWNModel and PWNSpectralModel with identical physical parameters."""
+    """PWNModel and ViperSpectralModel with identical physical parameters."""
     period = 0.31686
     p_dot = 3.614e-13
     esn_erg = 1.0e51
@@ -36,7 +36,7 @@ def _build_pair():
     m.e_break.value       = e_break * u.GeV
     m.p1.value, m.p2.value = p1, p2
 
-    m2 = PWNSpectralModel(
+    m2 = ViperSpectralModel(
         period=period, p_dot=p_dot,
         esn=esn_erg * 1e-51,
         mej=mej * u.solMass,
@@ -119,8 +119,8 @@ def test_unit_equivalence_at_gammapy_api(name, base, alt):
     kw_alt  = dict(kw_base, **{name: alt})
     kw_base[name] = base
 
-    m_base = PWNSpectralModel(**kw_base)
-    m_alt  = PWNSpectralModel(**kw_alt)
+    m_base = ViperSpectralModel(**kw_base)
+    m_alt  = ViperSpectralModel(**kw_alt)
 
     energy = np.logspace(-9, 2, 40) * u.TeV
     sed_base = m_base(energy).value
@@ -147,8 +147,8 @@ def test_distance_scales_dnde_as_inverse_square():
     """Doubling the source distance must drop dN/dE by exactly 4x."""
     common = _common_kwargs()
     common.pop("distance")
-    m_near = PWNSpectralModel(distance=1000.0 * u.pc, **common)
-    m_far  = PWNSpectralModel(distance=2000.0 * u.pc, **common)
+    m_near = ViperSpectralModel(distance=1000.0 * u.pc, **common)
+    m_far  = ViperSpectralModel(distance=2000.0 * u.pc, **common)
 
     energy = np.logspace(-9, 2, 40) * u.TeV
     near = m_near(energy).value
@@ -172,7 +172,7 @@ def test_distance_scales_dnde_as_inverse_square():
 
 def test_for_cta1_preset_runs():
     """for_cta1() must build and evaluate to a finite, non-empty SED."""
-    m = PWNSpectralModel.for_cta1()
+    m = ViperSpectralModel.for_cta1()
     energy = np.logspace(-9, 2, 40) * u.TeV
     dnde = m(energy).value
     assert np.all(np.isfinite(dnde))
@@ -181,7 +181,7 @@ def test_for_cta1_preset_runs():
 
 def test_for_g54_preset_ic_not_cmb_only():
     """for_g54()'s NIR field must be migrated (eV/cm^3) and contribute."""
-    m = PWNSpectralModel.for_g54()
+    m = ViperSpectralModel.for_g54()
     assert m.ic_temp_1.quantity.to_value(u.K) == pytest.approx(
         2753.05883, rel=1e-6)
     assert m.ic_norm_1.quantity.to_value(u.eV / u.cm**3) == pytest.approx(
@@ -190,7 +190,7 @@ def test_for_g54_preset_ic_not_cmb_only():
     energy = np.logspace(-3, 1, 20) * u.TeV
     with_nir = m(energy).value
 
-    cmb_only = PWNSpectralModel.for_g54()
+    cmb_only = ViperSpectralModel.for_g54()
     cmb_only.ic_norm_1.value = 0.0
     without = cmb_only(energy).value
 
@@ -211,15 +211,15 @@ def test_for_g54_preset_ic_not_cmb_only():
 def test_registered_in_spectral_model_registry():
     """YAML tag resolution requires registry membership."""
     from gammapy.modeling.models import SPECTRAL_MODEL_REGISTRY
-    assert SPECTRAL_MODEL_REGISTRY.get_cls("pwn") is PWNSpectralModel
-    assert (SPECTRAL_MODEL_REGISTRY.get_cls("PWNSpectralModel")
-            is PWNSpectralModel)
+    assert SPECTRAL_MODEL_REGISTRY.get_cls("pwn") is ViperSpectralModel
+    assert (SPECTRAL_MODEL_REGISTRY.get_cls("ViperSpectralModel")
+            is ViperSpectralModel)
 
 
 def test_serialization_roundtrip_preserves_physics():
     """to_dict/from_dict must carry period/p_dot/injection/ssc."""
-    m = PWNSpectralModel.for_cta1()
-    m2 = PWNSpectralModel.from_dict(m.to_dict())
+    m = ViperSpectralModel.for_cta1()
+    m2 = ViperSpectralModel.from_dict(m.to_dict())
     assert m2.period == pytest.approx(0.31686)
     assert m2.p_dot == pytest.approx(3.614e-13)
     assert m2.injection_model == 'broken_powerlaw'
@@ -236,7 +236,7 @@ def test_serialization_roundtrip_preserves_physics():
 
 def test_log_interp_on_decade_spanning_parameters():
     """The six log10-sampled PWNModel params must be interp='log' here too."""
-    m = PWNSpectralModel()
+    m = ViperSpectralModel()
     for name in ("n_ism", "tau_sd", "eta_b", "e_min", "e_max", "e_break"):
         assert m.parameters[name].interp == "log", name
     for name in ("esn", "mej", "braking_index", "p1", "p2", "distance",
@@ -246,6 +246,16 @@ def test_log_interp_on_decade_spanning_parameters():
 
 def test_all_parameters_frozen_by_default():
     """Matches PWNModel: everything frozen, user unfreezes the fit subset."""
-    m = PWNSpectralModel()
+    m = ViperSpectralModel()
     assert all(p.frozen for p in m.parameters)
     assert len(m.parameters.free_parameters) == 0
+
+
+def test_old_name_alias():
+    import viper.gammapy as vg
+    from gammapy.modeling.models import SPECTRAL_MODEL_REGISTRY
+    with pytest.warns(DeprecationWarning):
+        old = vg.PWNSpectralModel
+    assert old is vg.ViperSpectralModel
+    assert SPECTRAL_MODEL_REGISTRY.get_cls("viper") is vg.ViperSpectralModel
+    assert SPECTRAL_MODEL_REGISTRY.get_cls("PWNSpectralModel") is vg.ViperSpectralModel

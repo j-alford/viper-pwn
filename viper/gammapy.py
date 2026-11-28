@@ -1,13 +1,13 @@
 """
 Using VIPER in gammapy
 
-PWNSpectralModel is a gammapy SpectralModel class, so it works
+ViperSpectralModel is a gammapy SpectralModel class, so it works
 similarly to an analytic spectral model within gammapy.
 
 Usage
 -----
->>> from viper.gammapy import PWNSpectralModel
->>> model = PWNSpectralModel.for_cta1()
+>>> from viper.gammapy import ViperSpectralModel
+>>> model = ViperSpectralModel.for_cta1()
 >>> print(model)
 >>> model.plot(energy_bounds=[1e-7, 100] * u.TeV)
 
@@ -152,7 +152,7 @@ except ImportError:
 
 if _HAS_GAMMAPY:
 
-    class PWNSpectralModel(SpectralModel):
+    class ViperSpectralModel(SpectralModel):
         r"""Gammapy spectral model wrapping the Gelfand+2009 PWN evolution.
 
         Runs the full dynamical + radiative model for each unique set of
@@ -211,7 +211,7 @@ if _HAS_GAMMAPY:
         unfreeze the subset you fit.
         """
 
-        tag = ["PWNSpectralModel", "pwn"]
+        tag = ["ViperSpectralModel", "viper", "PWNSpectralModel", "pwn"]
 
         # --- Physics parameters (all frozen by default) ---
         # Defaults and interp="log" choices must match PWNModel._PARAM_DEFS.
@@ -363,7 +363,7 @@ float or `~astropy.units.Quantity`
                 ic_temp_1, ic_norm_1, ic_temp_2, ic_norm_2,
             )
             if h != self._cache_hash:
-                logger.info("PWNSpectralModel: running model (params changed)")
+                logger.info("ViperSpectralModel: running model (params changed)")
                 t = self._to_internal
                 log_e, log_f = _run_and_convert(
                     esn=t('esn', esn),
@@ -478,17 +478,27 @@ float or `~astropy.units.Quantity`
     # Registration lets Models.read resolve the model tag.
     from gammapy.modeling.models import SPECTRAL_MODEL_REGISTRY
 
-    if not any(m is PWNSpectralModel for m in SPECTRAL_MODEL_REGISTRY):
-        SPECTRAL_MODEL_REGISTRY.append(PWNSpectralModel)
+    if not any(m is ViperSpectralModel for m in SPECTRAL_MODEL_REGISTRY):
+        SPECTRAL_MODEL_REGISTRY.append(ViperSpectralModel)
 
 else:
-    class PWNSpectralModel:
+    class ViperSpectralModel:
         """Placeholder when gammapy is not installed."""
 
         def __init__(self, *args, **kwargs):
             raise ImportError(
-                "gammapy is required for PWNSpectralModel. "
+                "gammapy is required for ViperSpectralModel. "
                 "Install it with: pip install gammapy\n"
                 "The standalone helper evaluate_dnde() works without "
                 "gammapy."
             )
+
+
+def __getattr__(name):
+    # old name
+    if name == "PWNSpectralModel":
+        import warnings
+        warnings.warn("PWNSpectralModel is renamed ViperSpectralModel",
+                      DeprecationWarning, stacklevel=2)
+        return ViperSpectralModel
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

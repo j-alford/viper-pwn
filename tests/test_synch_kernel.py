@@ -148,7 +148,7 @@ class TestSourceAndGammapy:
 
     def test_gammapy_extra_attr(self):
         gammapy = pytest.importorskip('gammapy')  # noqa: F841
-        from viper.gammapy import PWNSpectralModel
-        m = PWNSpectralModel(synch_kernel='legacy')
+        from viper.gammapy import ViperSpectralModel
+        m = ViperSpectralModel(synch_kernel='legacy')
         assert m.synch_kernel == 'legacy'
         assert 'synch_kernel' in m._EXTRA_ATTRS

@@ -1175,9 +1175,9 @@ class TestLazyGammapyImport:
             "'viper.gammapy imported eagerly'\n"
             "assert 'gammapy' not in sys.modules, "
             "'gammapy imported eagerly'\n"
-            "cls = viper.PWNSpectralModel\n"
+            "cls = viper.ViperSpectralModel\n"
             "assert 'viper.gammapy' in sys.modules\n"
-            "assert cls.__name__ == 'PWNSpectralModel'\n"
+            "assert cls.__name__ == 'ViperSpectralModel'\n"
         )
         r = subprocess.run([sys.executable, '-c', code],
                            capture_output=True, text=True)
