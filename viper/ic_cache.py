@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
+import os
 from collections import OrderedDict
 
 import numpy as np
@@ -18,6 +20,42 @@ T_NODE_DEX = 0.02        # node spacing
 MAX_FIELD_NODES = 128    # LRU cap
 SSC_TENSOR_SCALE = 1e40  # keeps the float32 tensor in range
 SSC_TENSOR_ENABLED = True
+
+# tables saved on disk; VIPER_DISK_CACHE=0 switches it off
+DISK_CACHE = os.environ.get('VIPER_DISK_CACHE', '1') != '0'
+DISK_VERSION = 1         # raise when the kernels change
+
+
+def cache_dir() -> str:
+    """Folder of the saved tables."""
+    return os.environ.get('VIPER_CACHE') or os.path.join(
+        os.path.expanduser('~'), '.cache', 'viper')
+
+
+def _on_disk(name: str, key: tuple, build, mmap: bool = False) -> np.ndarray:
+    """Load a table, or build and save it."""
+    if not DISK_CACHE:
+        return build()
+    from . import __version__
+    tag = hashlib.sha1(repr(
+        (name, key, C.CONSTANTS_SOURCE, __version__, DISK_VERSION)
+    ).encode()).hexdigest()[:16]
+    path = os.path.join(cache_dir(), f'{name}_{tag}.npy')
+    if os.path.exists(path):
+        try:
+            return np.load(path, mmap_mode='r' if mmap else None)
+        except (OSError, ValueError):
+            pass
+    arr = build()
+    try:
+        os.makedirs(cache_dir(), exist_ok=True)
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'wb') as f:
+            np.save(f, arr)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return arr
 
 
 def grid_key(grid: SpectralGrid) -> tuple:
@@ -38,7 +76,8 @@ def cached_k2(elec: SpectralGrid, phot: SpectralGrid,
     key = (grid_key(elec), grid_key(phot), grid_key(target))
     arr = _K2.get(key)
     if arr is None:
-        arr = ic_cooling_matrix(elec, phot, target)
+        arr = _on_disk('k2', key,
+                       lambda: ic_cooling_matrix(elec, phot, target))
         arr.setflags(write=False)
         _K2[key] = arr
     return arr
@@ -77,12 +116,16 @@ def _node_kernel(n: int, elec, phot, target, flags) -> np.ndarray:
     if arr is not None:
         _NODES.move_to_end(key)
         return arr
-    tgt = copy.deepcopy(target)
-    fill_blackbody(tgt, node_temperature(n), 1.0)
-    arr = calc_sigma_and_pow_nu_ic(
-        elec, phot, tgt,
-        ic_early_break=flags[0], ic_j_break=flags[1],
-        ic_skip_empty_bins=flags[2])
+
+    def build():
+        tgt = copy.deepcopy(target)
+        fill_blackbody(tgt, node_temperature(n), 1.0)
+        return calc_sigma_and_pow_nu_ic(
+            elec, phot, tgt,
+            ic_early_break=flags[0], ic_j_break=flags[1],
+            ic_skip_empty_bins=flags[2])
+
+    arr = _on_disk('node', key, build)
     arr.setflags(write=False)
     _NODES[key] = arr
     while len(_NODES) > MAX_FIELD_NODES:
@@ -152,20 +195,26 @@ def cached_ssc_tensor(elec, phot, target, flags) -> np.ndarray:
     key = (grid_key(elec), grid_key(phot), grid_key(target), tuple(bool(f) for f in flags))
     arr = _SSC.get(key)
     if arr is None:
-        ne, np_, nt = elec.n_bins, phot.n_bins, target.n_bins
-        arr = np.zeros((ne, np_, nt), dtype=np.float32)
-        tgt = copy.deepcopy(target)
-        for k in range(1, nt - 1):
-            tgt.number[:] = 0.0
-            tgt.number[k] = 1.0
-            tgt.update_log_number()
-            logk = calc_sigma_and_pow_nu_ic(
-                elec, phot, tgt,
-                ic_early_break=flags[0], ic_j_break=flags[1],
-                ic_skip_empty_bins=flags[2])
-            arr[:, :, k] = np.where(logk > LOG_EMPTY_CUT,
-                                    10.0 ** (logk + math.log10(SSC_TENSOR_SCALE)), 0.0)
-        arr.setflags(write=False)
+        def build():
+            ne, np_, nt = elec.n_bins, phot.n_bins, target.n_bins
+            out = np.zeros((ne, np_, nt), dtype=np.float32)
+            tgt = copy.deepcopy(target)
+            for k in range(1, nt - 1):
+                tgt.number[:] = 0.0
+                tgt.number[k] = 1.0
+                tgt.update_log_number()
+                logk = calc_sigma_and_pow_nu_ic(
+                    elec, phot, tgt,
+                    ic_early_break=flags[0], ic_j_break=flags[1],
+                    ic_skip_empty_bins=flags[2])
+                out[:, :, k] = np.where(
+                    logk > LOG_EMPTY_CUT,
+                    10.0 ** (logk + math.log10(SSC_TENSOR_SCALE)), 0.0)
+            return out
+
+        arr = _on_disk('ssc', key, build, mmap=True)
+        if not isinstance(arr, np.memmap):
+            arr.setflags(write=False)
         _SSC[key] = arr
     return arr
 
