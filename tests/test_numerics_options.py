@@ -70,9 +70,10 @@ def test_model_and_fit_spec_carry_options():
 @pytest.mark.parametrize('remap,thr', [('powerlaw', 'edges'),
                                        ('uniform', 'centre'),
                                        ('powerlaw', 'centre')])
-def test_backends_agree(remap, thr):
+def test_backends_agree(remap, thr, monkeypatch):
     if not ev.HAS_NUMBA:
         pytest.skip('numba not available')
+    monkeypatch.setattr(ev, 'FAST_STEP', False)   # same arithmetic in both
     g = make_log_grid(1.0, 1e6, 302)
     inject_powerlaw(g, 1.0, 10.0, 1e5, 2.3)
     out = []

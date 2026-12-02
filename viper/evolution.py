@@ -10,6 +10,7 @@ Reference: Gelfand, Slane & Zhang (2009), ApJ 703, 2051.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
@@ -26,6 +27,7 @@ from .particles import (
 )
 from .pulsar import initial_pwn_energy
 from .escape import ESCAPE_MODELS, escape_tau_seconds
+from . import _fast_step as _fs
 from .injection import get_injection_shape, injection_bin_counts
 from .radiation import (
     HAS_NUMBA,
@@ -224,6 +226,9 @@ def calc_timestep(
 
 _MIN_RADIUS_STEP_YR = 1e-3
 
+# rewritten per-step electron routines (default scheme only)
+FAST_STEP = os.environ.get('VIPER_FAST_STEP', '1') != '0'
+
 
 # === Electron spectrum evolution ===
 
@@ -250,6 +255,17 @@ def evolve_spectrum(
         )
 
     n_bins = old_grid.n_bins
+    if FAST_STEP and remap == 'powerlaw' and threshold_bin == 'centre':
+        if scratch is None:
+            scratch = (np.empty(n_bins), np.empty(n_bins), np.empty(n_bins))
+        return _fs.evolve_fast(
+            old_grid.bin_min, old_grid.bin_max, old_grid.bin_avg,
+            old_grid.bin_width, old_grid.log_width, old_grid.log_avg,
+            old_grid.number, old_grid.log_number,
+            new_grid.bin_min, new_grid.bin_max, new_grid.number,
+            new_grid.log_number, pow_ic_elec[:n_bins], bpwn, old_radius,
+            new_radius, velocity, n_elec_40, min_ic_bin, _fs.GEV, _fs.K,
+            scratch[0], scratch[1], scratch[2])
     log_new_rad = np.log10(new_radius)
     log_old_rad = np.log10(old_radius)
     ln_rad_rat = np.log(new_radius / old_radius)
@@ -851,6 +867,21 @@ def _inject_aged(grid, scratch, pl_e, mx_e, inject_cont, kT_max, bpwn,
     """Deposit the step's injection with ages spread over the step;
     returns the energy placed on the grid [1e40 erg]."""
     dep, tmp, cache = scratch
+    if (FAST_STEP and HAS_NUMBA and remap == 'powerlaw'
+            and threshold_bin == 'centre' and mx_e <= 0.0):
+        if pl_e <= 0.0:
+            return 0.0
+        if 'unit' not in cache:
+            # deposit is linear in the energy
+            dep.reset_number(0.0)
+            inject_cont(dep, 1.0)
+            cache['unit'] = dep.number.copy()
+            cache['slopes'] = local_slopes(dep)
+        return _fs.inject_fast(
+            grid.number, grid.log_number, dep.bin_min, dep.bin_max,
+            dep.bin_avg, dep.log_avg, cache['unit'] * pl_e, cache['slopes'],
+            pow_ic[:dep.n_bins], bpwn, old_rad, new_rad, vel, nelec_40,
+            min_ic_bin, _fs.GEV, _fs.K, tmp.number)
     dep.reset_number(0.0)
     tmp.reset_number(0.0)
     if pl_e > 0.0:
