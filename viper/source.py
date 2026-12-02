@@ -72,6 +72,7 @@ OPTION_DEFAULTS = {
     'ic_cooling': 'exact',
     'cooling_field': 'mean',
     'radius_step_frac': 0.01,
+    'ssc_reuse_frac': None,
 }
 
 FIT_DEFAULTS = {

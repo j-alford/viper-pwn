@@ -136,6 +136,7 @@ class PWNModel:
         self.ic_cooling: str = 'exact'
         self.cooling_field: str = 'mean'
         self.radius_step_frac: float | None = 0.01
+        self.ssc_reuse_frac: float | None = None
         # Known age [yr]: tau_sd follows from the braking index.
         self.known_age: float | None = None
         # Allowed age range [yr] with tau_sd and the braking index both
@@ -521,6 +522,11 @@ class PWNModel:
             raise ValueError(
                 f"radius_step_frac must be None or in (0, 1), got {rsf!r}")
         self.radius_step_frac = None if rsf is None else float(rsf)
+        srf = run_cfg.get('ssc_reuse_frac', None)
+        if srf is not None and not 0.0 < float(srf) < 1.0:
+            raise ValueError(
+                f"ssc_reuse_frac must be None or in (0, 1), got {srf!r}")
+        self.ssc_reuse_frac = None if srf is None else float(srf)
 
         # Runner default True; constructor default False.
         self.use_cmb_lookup = bool(run_cfg.get('use_cmb_lookup', True))
@@ -664,6 +670,7 @@ class PWNModel:
             ic_cooling=getattr(self, 'ic_cooling', 'exact'),
             cooling_field=getattr(self, 'cooling_field', 'mean'),
             radius_step_frac=getattr(self, 'radius_step_frac', 0.01),
+            ssc_reuse_frac=getattr(self, 'ssc_reuse_frac', None),
         )
         return self._result
 

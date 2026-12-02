@@ -1380,6 +1380,7 @@ def evolve_pwn(
     ic_cooling: str = 'exact',
     cooling_field: str = 'mean',
     radius_step_frac: Optional[float] = 0.01,
+    ssc_reuse_frac: Optional[float] = None,
 ) -> PWNModelResult:
     """Evolve a PWN inside an SNR.  Main entry point.
 
@@ -1535,6 +1536,10 @@ def evolve_pwn(
         dt <= radius_step_frac * R / |v|, with no 0.5 yr floor (default
         0.01).  None keeps only the calc_timestep radius rule.  Forced
         None under cpp_compat.
+    ssc_reuse_frac : float, optional
+        Keep the self-Compton cooling term from an earlier step until the
+        PWN radius, the magnetic field or the total electron energy has
+        changed by this fraction (default None: every step).
     """
     if cpp_compat:
         integration = 'euler'
@@ -1588,6 +1593,11 @@ def evolve_pwn(
         raise ValueError(
             f"radius_step_frac must be None or in (0, 1), "
             f"got {radius_step_frac!r}"
+        )
+    if ssc_reuse_frac is not None and not 0.0 < ssc_reuse_frac < 1.0:
+        raise ValueError(
+            f"ssc_reuse_frac must be None or in (0, 1), "
+            f"got {ssc_reuse_frac!r}"
         )
     if escape_model not in ESCAPE_MODELS:
         raise ValueError(
@@ -1895,6 +1905,8 @@ def evolve_pwn(
     _es_scratch = (np.empty(ne), np.empty(ne), np.empty(ne), np.empty(ne))
     _dep_scratch = (elec_grid.copy(), elec_grid.copy(), {})
 
+    _ssc_last = None
+
     # --- Main loop ---
     while time < tmax:
         stepnum += 1
@@ -1904,9 +1916,22 @@ def evolve_pwn(
 
         # SSC seed lagged one step
         if _ssc_on:
-            _n_ssc = ssc_seed_density(elec_grid, bpwn, rad_pwn, _ssc_tgt,
-                                      synch_kernel)
-            pow_ic_elec_step = pow_ic_elec + _k2_ssc @ (_n_ssc * _tgt_dnu)
+            _keep = False
+            if ssc_reuse_frac is not None:
+                _en = float(np.dot(elec_grid.number, elec_grid.bin_avg))
+                _keep = (_ssc_last is not None and _en > 0.0
+                         and _ssc_last[2] > 0.0 and bpwn > 0.0
+                         and abs(np.log(rad_pwn / _ssc_last[0])) < ssc_reuse_frac
+                         and abs(np.log(bpwn / _ssc_last[1])) < ssc_reuse_frac
+                         and abs(np.log(_en / _ssc_last[2])) < ssc_reuse_frac)
+            if not _keep:
+                _n_ssc = ssc_seed_density(elec_grid, bpwn, rad_pwn, _ssc_tgt,
+                                          synch_kernel)
+                _pow_ssc = _k2_ssc @ (_n_ssc * _tgt_dnu)
+                if ssc_reuse_frac is not None:
+                    _ssc_last = ((rad_pwn, bpwn, _en)
+                                 if rad_pwn > 0.0 and bpwn > 0.0 else None)
+            pow_ic_elec_step = pow_ic_elec + _pow_ssc
             _nz = np.nonzero(pow_ic_elec_step > 0)[0]
             min_ic_bin_step = int(_nz[0]) if _nz.size else 0
         else:
