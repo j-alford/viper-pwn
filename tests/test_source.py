@@ -98,6 +98,7 @@ def test_defaults(tmp_path):
     assert settings['NESTED']['nlive'] == 800
     assert spec.integration == 'pc_full'
     assert spec.use_cmb_lookup is True
+    assert spec.use_field_lookup is True
     assert spec.snapshot_mode == 'instantaneous'
 
 
@@ -112,6 +113,7 @@ def test_options_and_fit_blocks(tmp_path):
     assert spec.integration == 'euler'
     assert spec.snapshot_mode == 'instantaneous'
     assert spec.use_cmb_lookup is False
+    assert spec.use_field_lookup is False
     fit = source_settings(src)['FIT']
     assert (fit['nwalkers'], fit['nsteps'], fit['seed']) == (8, 5, 7)
 

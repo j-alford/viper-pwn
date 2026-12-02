@@ -56,7 +56,7 @@ OPTION_DEFAULTS = {
     'integration': 'pc_full',
     'constants': None,
     'use_cmb_lookup': True,
-    'use_field_lookup': False,
+    'use_field_lookup': True,
     'timestep_events': False,
     'snapshot_mode': 'instantaneous',
     'event_dt_floor_yr': 0.5,
@@ -162,6 +162,10 @@ def _blocks(src) -> dict:
                 f"{label}: unknown {key} key(s) {unknown}. "
                 f"Known keys: {sorted(defaults)}.")
         out[key] = {**defaults, **block}
+        # field tables need the CMB table
+        if (key == 'OPTIONS' and 'use_field_lookup' not in block
+                and not out[key]['use_cmb_lookup']):
+            out[key]['use_field_lookup'] = False
 
     out['FROZEN'] = dict(out['FROZEN'] or {})
     out['PRIORS'] = dict(out['PRIORS'] or {})
