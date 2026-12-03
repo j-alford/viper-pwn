@@ -15,6 +15,8 @@ A source file is plain Python.  It defines these module-level names:
 ``PRIORS``       Gaussian priors, ``name: (center, sigma)`` (optional)
 ``IC_FIELDS``    extra inverse-Compton photon fields (optional)
 ``OPTIONS``      model switches (optional)
+``METHOD``       what running the file does: ``'single'`` (default),
+                 ``'mcmc'`` or ``'nested'`` (optional)
 ``FIT``          MCMC settings (optional)
 ``NESTED``       nested-sampling settings (optional)
 ===============  ====================================================
@@ -43,8 +45,10 @@ SNAPSHOT_NAME = 'source.py'
 
 SOURCE_NAMES = (
     'PULSAR', 'PERIOD', 'P_DOT', 'AGE', 'OBSERVABLES', 'PARAMETERS', 'FROZEN',
-    'PRIORS', 'IC_FIELDS', 'OPTIONS', 'FIT', 'NESTED',
+    'PRIORS', 'IC_FIELDS', 'OPTIONS', 'FIT', 'NESTED', 'METHOD',
 )
+
+METHODS = ('single', 'mcmc', 'nested')
 
 # Every model parameter must be given, in PARAMETERS or FROZEN.
 REQUIRED_PARAMETERS = (
@@ -168,6 +172,13 @@ def _blocks(src) -> dict:
                 and not out[key]['use_cmb_lookup']):
             out[key]['use_field_lookup'] = False
 
+    if out['METHOD'] is None:
+        out['METHOD'] = 'single'
+    if out['METHOD'] not in METHODS:
+        raise SourceError(
+            f"{label}: METHOD = {out['METHOD']!r}; it must be one of "
+            f"{list(METHODS)}.")
+
     out['FROZEN'] = dict(out['FROZEN'] or {})
     out['PRIORS'] = dict(out['PRIORS'] or {})
     out['IC_FIELDS'] = list(out['IC_FIELDS'] or [])
@@ -211,9 +222,9 @@ def _blocks(src) -> dict:
 
 
 def source_settings(src) -> dict:
-    """Return the ``OPTIONS``, ``FIT`` and ``NESTED`` blocks with defaults filled in."""
+    """Return ``OPTIONS``, ``FIT``, ``NESTED`` and ``METHOD`` with defaults filled in."""
     blocks = _blocks(src)
-    return {k: blocks[k] for k in ('OPTIONS', 'FIT', 'NESTED')}
+    return {k: blocks[k] for k in ('OPTIONS', 'FIT', 'NESTED', 'METHOD')}
 
 
 # Building

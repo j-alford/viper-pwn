@@ -125,23 +125,26 @@ PRIORS = {'distance': (6.2 * u.kpc, 1.0 * u.kpc)}   # Gaussian: centre, sigma
 
 IC_FIELDS = [{'temp': 2753 * u.K, 'norm': 23.6 * u.eV / u.cm**3}]
 
+METHOD = 'mcmc'        # or 'nested', or 'single' for one model
 FIT = {'nwalkers': 32, 'nsteps': 2000}
 ```
 
-Run it with the MCMC runner (emcee) or the nested-sampling runner
-(UltraNest), and watch the chain:
+Run it, and watch the chain:
 
 ```bash
-python3 tools/run_mcmc.py my_source.py --ncores 8
-python3 tools/run_nested.py my_source.py --ncores 4
-python3 tools/monitor.py results/my_source_run01/chain.h5
+viper my_source.py --ncores 8
+viper monitor results/my_source_run01
 ```
+
+`METHOD` sets what the run does: an MCMC fit (emcee), a
+nested-sampling fit (UltraNest), or a single model at the starting
+values.
 
 Each run gets its own folder under `results/` with the chain, the best
 fit, and a copy of the source file as it was at launch.  Observables
 take their units as strings (Hz/GHz, eV/keV/TeV, Jy/mJy, erg/s/cm2,
 photons/cm2/s/TeV, arcmin/arcsec), a `weight=`, and `upper_limit=True`
-for limits.  The full file format and runner options are in
+for limits.  The full file format and the other commands are in
 [Fit a source](https://viper-pwn.readthedocs.io/en/latest/getting-started/fit-a-source.html).
 
 The same machinery is available in Python, for notebooks or custom

@@ -28,7 +28,7 @@ classifiers = [
 [project.optional-dependencies]
 plot = ["matplotlib>=3.5"]
 fast = ["numba>=0.57"]
-fit = ["emcee>=3.0", "corner", "h5py"]
+fit = ["emcee>=3.0", "corner", "h5py", "tqdm"]
 gammapy = [
     "gammapy>=2.0",
     # gammapy 2.1 imports a private regions API removed in regions 0.12
@@ -49,8 +49,13 @@ all = [
     "regions<0.12",
     "emcee>=3.0",
     "corner",
+    "h5py",
+    "tqdm",
     "ultranest>=4.0",
 ]
+
+[project.scripts]
+viper = "viper.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/j-alford/viper-pwn"

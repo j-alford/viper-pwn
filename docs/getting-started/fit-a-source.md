@@ -1,15 +1,24 @@
 # Fit a source
 
-Describe the source in one Python file and hand it to the runner.
-`examples/g54.py` in the repository is a complete example: copy it,
-replace the values with your own, and run
+Describe the source in one Python file and hand it to the `viper`
+command.  `examples/g54.py` in the repository is a complete example:
+copy it, replace the values with your own, and run
 
 ```bash
-python3 tools/run_mcmc.py my_source.py
+viper my_source.py
 ```
 
-The runner scripts live in the repository, not in the installed
-package, so this route needs a clone (see {doc}`install`).
+What this does is set by `METHOD` in the file:
+
+| `METHOD` | `viper my_source.py` |
+|---|---|
+| `'single'` (default) | runs one model at the starting values and prints the residuals; writes nothing |
+| `'mcmc'` | starts an MCMC fit (emcee), with the settings in `FIT` |
+| `'nested'` | starts a nested-sampling fit (UltraNest), with the settings in `NESTED` |
+
+The `viper` command is installed with the package; fitting needs the
+`fit` or `nested` extra (see {doc}`install`).  `--ncores` sets the
+number of worker processes.
 
 ## The source file
 
@@ -27,6 +36,7 @@ A source file is plain Python.  It defines these names:
 | `OPTIONS` | model switches | no |
 | `FIT` | MCMC settings | no |
 | `NESTED` | nested-sampling settings | no |
+| `METHOD` | `'single'`, `'mcmc'` or `'nested'` | no |
 
 Values with a physical dimension are astropy Quantities:
 
@@ -162,19 +172,24 @@ the same reason, keep the data in the source file itself; a file read
 through a relative path would not be found from the copy.
 
 ```bash
-python3 tools/run_mcmc.py results/my_source_run01 --extend 2000
-python3 tools/monitor.py results/my_source_run01/chain.h5
-./tools/stop_mcmc.sh results/my_source_run01
+viper continue results/my_source_run01 --steps 2000
+viper monitor results/my_source_run01
+viper stop results/my_source_run01
 ```
+
+`viper continue` adds MCMC steps (`FIT['nsteps']` of them unless
+`--steps` is given) or resumes an interrupted nested-sampling run.
+`viper monitor` shows the progress and the residuals of the best
+point; with no folder it takes the newest run.
 
 ## Nested sampling
 
-```bash
-python3 tools/run_nested.py my_source.py --ncores 4
-```
+Set `METHOD = 'nested'`.  The same source file works for both
+samplers.
 
-The same source file works for both samplers.  Re-running the run
-folder resumes an interrupted run.
+```bash
+viper my_source.py --ncores 4
+```
 
 ## From Python
 

@@ -3,7 +3,7 @@ G54.1+0.3 (PSR J1930+1852): an example source file.
 
 Copy this file, replace the values with your own, and run
 
-    python3 tools/run_mcmc.py my_source.py
+    viper my_source.py
 
 Each run gets its own folder under results/ holding the chain, the best
 fit, and a copy of this file as it was when the run started.
@@ -66,6 +66,10 @@ PRIORS = {
 IC_FIELDS = [
     {'temp': 2753 * u.K, 'norm': 23.6137 * u.eV / u.cm**3},
 ]
+
+# What 'viper my_source.py' does: 'single' runs one model at the
+# starting values, 'mcmc' and 'nested' start a fit.
+METHOD = 'mcmc'
 
 # MCMC settings.  nwalkers must be at least twice the number of
 # parameters being fit.
