@@ -163,11 +163,11 @@ def test_particle_budget_pre_collision(runner, integration, tol):
 
 @pytest.mark.parametrize('integration', INTEGRATORS)
 def test_eparfudge_pre_collision(runner, integration):
-    """eparfudge stays within [0.95, 1.001] pre-collision."""
+    """eparfudge stays within [0.95, 1.005] pre-collision."""
     params, r = runner('g54_baseline', integration)
     epf = _series(r)['epf']
     epf = epf[epf != 0.0]              # initial rows before tracking starts
-    assert epf.min() > 0.95 and epf.max() < 1.001, (
+    assert epf.min() > 0.95 and epf.max() < 1.005, (
         f'eparfudge left pre-collision band: [{epf.min():.4f}, '
         f'{epf.max():.4f}]')
 

@@ -32,7 +32,8 @@ E_LO, E_HI, P = 10.0, 1e5, 2.3
 
 def test_option_defaults():
     m = PWNModel()
-    for k, v in ALL_ON.items():
+    on = dict(ALL_ON, injection_credit='exact', remap='cumulative')
+    for k, v in on.items():
         assert OPTION_DEFAULTS[k] == v
         assert getattr(m, k) == v
 

@@ -28,6 +28,7 @@ from .particles import (
 from .pulsar import initial_pwn_energy
 from .escape import ESCAPE_MODELS, escape_tau_seconds
 from . import _fast_step as _fs
+from . import _exact_step as _xs
 from .injection import get_injection_shape, injection_bin_counts
 from .radiation import (
     HAS_NUMBA,
@@ -238,6 +239,7 @@ def evolve_spectrum(
     n_elec_40: float, min_ic_bin: int, pow_ic_elec: np.ndarray,
     scratch: Optional[tuple] = None,
     remap: str = 'uniform', threshold_bin: str = 'edges',
+    dt_s: float = 0.0, e_top: float = 0.0,
 ) -> tuple[float, float]:
     """Evolve the electron spectrum by one timestep.
 
@@ -247,6 +249,19 @@ def evolve_spectrum(
     of length ``old_grid.n_bins``.
     Returns (new_energy_40, rad_loss_40).
     """
+    if remap == 'cumulative':
+        # expansion only
+        if velocity > 0.0 and new_radius > old_radius and dt_s > 0.0:
+            nb = old_grid.n_bins
+            e, loss, ok = _xs.move_exact(
+                old_grid.bin_min, old_grid.bin_max, old_grid.bin_avg,
+                old_grid.log_avg, old_grid.number, new_grid.number,
+                new_grid.log_number, pow_ic_elec[:nb], bpwn, old_radius,
+                new_radius, velocity, dt_s, n_elec_40, min_ic_bin, _fs.GEV,
+                _fs.K, e_top)
+            if ok:
+                return e, loss
+        remap = 'powerlaw'
     if not HAS_NUMBA:
         return _evolve_spectrum_numpy(
             old_grid, new_grid, bpwn, old_radius, new_radius, velocity,
@@ -937,6 +952,40 @@ def _inject_aged(grid, scratch, pl_e, mx_e, inject_cont, kT_max, bpwn,
     return float(np.sum(tmp.number * tmp.bin_avg)) / C.GeV_per_erg
 
 
+def _inject_exact(grid, scratch, pl_e, mx_e, inject_cont, kT_max, bpwn,
+                  old_rad, new_rad, dt_s, nelec_40, min_ic_bin, pow_ic, shape):
+    """Deposit the step's injection, cooled exactly over the step;
+    returns the energy placed on the grid [1e40 erg]."""
+    dep, tmp, cache = scratch
+    if pl_e > 0.0 and 'xseg' not in cache:
+        model, e_min, e_max, e_break, p1, p2 = shape
+        dep.reset_number(0.0)
+        inject_cont(dep, 1.0)
+        if model == 'broken_powerlaw':
+            cache['xseg'] = _xs.segments(dep, dep.number.copy(), e_min, e_max,
+                                         e_break, p1, p2)
+        else:
+            fn = get_injection_shape(model)
+            cache['xseg'] = _xs.segments(
+                dep, dep.number.copy(), e_min, e_max,
+                shape=lambda e: fn(e, e_break, p1, p2))
+    if mx_e > 0.0 and 'xseg_mx' not in cache:
+        dep.reset_number(0.0)
+        inject_maxwellian(dep, 1.0, kT_max)
+        cache['xseg_mx'] = _xs.segments(dep, dep.number.copy(),
+                                        shape=_xs.maxwellian_shape(kT_max))
+    parts = [(cache.get('xseg'), pl_e), (cache.get('xseg_mx'), mx_e)]
+    parts = [(sg, en) for sg, en in parts if sg is not None and en > 0.0]
+    out = 0.0
+    for i, (sg, en) in enumerate(parts):
+        out = _xs.inject_exact(
+            grid.number, grid.log_number, grid.bin_avg, grid.log_avg,
+            pow_ic[:grid.n_bins], bpwn, old_rad, new_rad, dt_s, nelec_40,
+            min_ic_bin, _fs.GEV, _fs.K, *sg, en, tmp.number,
+            i == 0, i == len(parts) - 1)
+    return out
+
+
 def _exact_ic_loss(elec_grid, n_ic, ic_temps, ic_norms):
     """Per-electron IC loss rate [erg/s] from the blackbody closed form."""
     from .radiative import kernels as _k
@@ -1374,8 +1423,8 @@ def evolve_pwn(
     ssc_model: str = 'off',
     snapshot_injection: str = 'included',
     synch_kernel: str = DEFAULT_SYNCH_KERNEL,
-    injection_credit: str = 'midstep',
-    remap: str = 'powerlaw',
+    injection_credit: str = 'exact',
+    remap: str = 'cumulative',
     threshold_bin: str = 'centre',
     ic_cooling: str = 'exact',
     cooling_field: str = 'mean',
@@ -1513,13 +1562,17 @@ def evolve_pwn(
         Synchrotron emission kernel: 'isotropic' (default), 'rms_pitch'
         or 'legacy' (forced under cpp_compat). Emission only, not cooling.
     injection_credit : str
-        'midstep' (default): the step's particles are injected throughout
-        the step and cool for the time left in it; the magnetic energy
-        gets the mean adiabatic factor (1 + R_old/R_new)/2. 'end': both
-        enter at the end of the step at full energy.
+        'exact' (default): the step's particles are injected at a steady
+        rate through the step and cooled along the exact loss path
+        (expanding steps; 'midstep' otherwise). 'midstep': injected in
+        slices that cool for the time left in the step; the magnetic
+        energy gets the mean adiabatic factor (1 + R_old/R_new)/2 in
+        both. 'end': both enter at the end of the step at full energy.
     remap : str
-        In-bin density used when a cooled bin is redistributed:
-        'powerlaw' (default, local slope) or 'uniform'.
+        How cooled electrons are put back on the grid: 'cumulative'
+        (default; number above each bin edge moved along the exact loss
+        path, expanding steps, 'powerlaw' otherwise), 'powerlaw' (bin
+        edges mapped, local slope in the bin) or 'uniform'.
     threshold_bin : str
         Synchrotron self-absorption switch evaluated once at the bin
         'centre' (default) or at both bin 'edges'.
@@ -1619,9 +1672,9 @@ def evolve_pwn(
             f"synch_kernel must be one of {sorted(SYNCH_KERNELS)}, "
             f"got {synch_kernel!r}"
         )
-    for _name, _val, _ok in (('injection_credit', injection_credit, ('end', 'midstep')),
+    for _name, _val, _ok in (('injection_credit', injection_credit, ('end', 'midstep', 'exact')),
                              ('cooling_field', cooling_field, ('start', 'mean')),
-                             ('remap', remap, ('uniform', 'powerlaw')),
+                             ('remap', remap, ('uniform', 'powerlaw', 'cumulative')),
                              ('threshold_bin', threshold_bin, ('edges', 'centre')),
                              ('ic_cooling', ic_cooling, ('table', 'exact'))):
         if _val not in _ok:
@@ -2034,6 +2087,7 @@ def evolve_pwn(
             old_elec, elec_grid, bpwn_cool, old_rad_pwn, rad_pwn,
             vel_pwn, nelec_40, min_ic_bin_step, pow_ic_elec_step,
             scratch=_es_scratch, remap=remap, threshold_bin=threshold_bin,
+            dt_s=titer * C.yr, e_top=e_max if f_max <= 0 else 0.0,
         )
 
         # Escape applied before fresh injection
@@ -2058,11 +2112,19 @@ def evolve_pwn(
         # Inject the step's particles
         _last_pl_e = pl_e
         _last_mx_e = mx_e
-        if injection_credit == 'midstep':
+        if (injection_credit == 'exact' and vel_pwn > 0.0
+                and rad_pwn > old_rad_pwn):
+            inj_e = _inject_exact(
+                elec_grid, _dep_scratch, pl_e, mx_e, _inject_continuous,
+                kT_max, bpwn_cool, old_rad_pwn, rad_pwn, titer * C.yr,
+                nelec_40, min_ic_bin_step, pow_ic_elec_step,
+                (injection_model, e_min, e_max, e_break, p1, p2))
+        elif injection_credit != 'end':
             inj_e = _inject_aged(
                 elec_grid, _dep_scratch, pl_e, mx_e, _inject_continuous,
                 kT_max, bpwn_cool, old_rad_pwn, rad_pwn, vel_pwn, nelec_40,
-                min_ic_bin_step, pow_ic_elec_step, remap, threshold_bin)
+                min_ic_bin_step, pow_ic_elec_step,
+                'powerlaw' if remap == 'cumulative' else remap, threshold_bin)
         else:
             if pl_e > 0.0:
                 _inject_continuous(elec_grid, pl_e)

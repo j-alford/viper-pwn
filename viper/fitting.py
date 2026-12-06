@@ -114,8 +114,8 @@ class _FitSpec:
     # synchrotron emission kernel
     synch_kernel: str = DEFAULT_SYNCH_KERNEL
     # numerics corrections
-    injection_credit: str = 'midstep'
-    remap: str = 'powerlaw'
+    injection_credit: str = 'exact'
+    remap: str = 'cumulative'
     threshold_bin: str = 'centre'
     ic_cooling: str = 'exact'
     cooling_field: str = 'mean'
@@ -205,8 +205,8 @@ def _build_fit_spec(model, observables: list[Observable],
                                 'broken_powerlaw'),
         ssc_model=getattr(model, 'ssc_model', 'off'),
         synch_kernel=getattr(model, 'synch_kernel', DEFAULT_SYNCH_KERNEL),
-        injection_credit=getattr(model, 'injection_credit', 'midstep'),
-        remap=getattr(model, 'remap', 'powerlaw'),
+        injection_credit=getattr(model, 'injection_credit', 'exact'),
+        remap=getattr(model, 'remap', 'cumulative'),
         threshold_bin=getattr(model, 'threshold_bin', 'centre'),
         ic_cooling=getattr(model, 'ic_cooling', 'exact'),
         cooling_field=getattr(model, 'cooling_field', 'mean'),

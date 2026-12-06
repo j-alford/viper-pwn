@@ -130,8 +130,8 @@ class PWNModel:
         # synchrotron emission kernel
         self.synch_kernel: str = DEFAULT_SYNCH_KERNEL
         # numerics corrections, off by default
-        self.injection_credit: str = 'midstep'
-        self.remap: str = 'powerlaw'
+        self.injection_credit: str = 'exact'
+        self.remap: str = 'cumulative'
         self.threshold_bin: str = 'centre'
         self.ic_cooling: str = 'exact'
         self.cooling_field: str = 'mean'
@@ -508,8 +508,8 @@ class PWNModel:
             raise ValueError(
                 f"synch_kernel must be one of {sorted(SYNCH_KERNELS)}, "
                 f"got {self.synch_kernel!r}")
-        for name, ok in (('injection_credit', ('midstep', 'end')),
-                         ('remap', ('powerlaw', 'uniform')),
+        for name, ok in (('injection_credit', ('midstep', 'end', 'exact')),
+                         ('remap', ('powerlaw', 'uniform', 'cumulative')),
                          ('threshold_bin', ('centre', 'edges')),
                          ('ic_cooling', ('exact', 'table')),
                          ('cooling_field', ('mean', 'start'))):
@@ -664,8 +664,8 @@ class PWNModel:
             synch_kernel=self.synch_kernel,
             resolve_final_cooling=getattr(self, 'resolve_final_cooling', False),
             snapshot_mode=getattr(self, 'snapshot_mode', 'instantaneous'),
-            injection_credit=getattr(self, 'injection_credit', 'midstep'),
-            remap=getattr(self, 'remap', 'powerlaw'),
+            injection_credit=getattr(self, 'injection_credit', 'exact'),
+            remap=getattr(self, 'remap', 'cumulative'),
             threshold_bin=getattr(self, 'threshold_bin', 'centre'),
             ic_cooling=getattr(self, 'ic_cooling', 'exact'),
             cooling_field=getattr(self, 'cooling_field', 'mean'),
