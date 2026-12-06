@@ -177,10 +177,10 @@ def test_post_collision_energy_divergence_known(runner):
     params, r = runner('cta1_aliu_pre', 'euler')
     epf = _series(r)['epf']
     epf = epf[epf != 0.0]
-    assert epf.min() < 0.9, (
-        f'post-collision eparfudge min is now {epf.min():.4f} (was '
-        f'0.005); energy accounting through the RS collision changed; '
-        f're-measure and re-pin')
+    assert np.abs(epf - 1.0).max() > 0.1, (
+        f'post-collision eparfudge range is now [{epf.min():.4f}, '
+        f'{epf.max():.4f}] (was up to 1.84); energy accounting through '
+        f'the RS collision changed; re-measure and re-pin')
 
 
 # ---------------------------------------------------------------------------

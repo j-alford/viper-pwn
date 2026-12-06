@@ -162,3 +162,113 @@ def test_step_length_independent():
                               **NEW).electron_spectrum)
     it = _top(r)
     assert np.abs(b[it - 5:it + 1] / a[it - 5:it + 1] - 1).max() < 0.01
+
+
+from viper import _exact_step as xs
+from viper import _fast_step as fs
+from viper.grids import make_log_grid
+from viper.particles import inject_powerlaw
+
+LO, HI, EBR, Q1, Q2 = 1.0, 1e4, 100.0, 1.5, 2.4
+T_TOT = 1e10
+A_COMP = -np.log(2.0) / T_TOT
+
+
+def _grid():
+    g = make_log_grid(1e-6, 1e8, 500)
+    g.reset_number(0.0)
+    return g
+
+
+def _frac_above(e):
+    def pint(a, b, p):
+        return (b ** (1 - p) - a ** (1 - p)) / (1 - p)
+    x = np.clip(e, LO, HI) / EBR
+    hi = pint(np.maximum(x, 1.0), HI / EBR, Q2)
+    return hi + np.where(x < 1.0, pint(np.minimum(x, 1.0), 1.0, Q1), 0.0)
+
+
+def _steps(nstep, c0, inject, start=None):
+    """Equal steps while the radius halves; loss coefficient c0."""
+    g, new, dep = _grid(), _grid(), _grid()
+    if start is not None:
+        g.number[:] = start
+    inject_broken_powerlaw(dep, 1.0, LO, HI, EBR, Q1, Q2)
+    unit = dep.number / dep.number.sum()
+    seg = xs.segments(dep, unit, LO, HI, EBR, Q1, Q2)
+    pic = c0 * (g.bin_avg / fs.GEV) ** 2
+    tmp = np.zeros(g.n_bins)
+    top = np.array([HI, HI])
+    dt = T_TOT / nstep
+    r0 = 1e18
+    for _ in range(nstep):
+        r1 = r0 * np.exp(A_COMP * dt)
+        _, _, code = xs.move_exact(
+            g.bin_min, g.bin_max, g.bin_avg, g.log_avg, g.number,
+            new.number, new.log_number, pic, 0.0, r0, r1, -1.0, dt, 1.0, 0,
+            fs.GEV, fs.K, top)
+        assert code != 0
+        if code == 1:
+            g.number[:] = new.number
+        if inject:
+            out = xs.inject_exact(
+                g.number, g.log_number, g.bin_avg, g.bin_max, g.log_avg, pic,
+                0.0, r0, r1, dt, 1.0, 0, fs.GEV, fs.K, *seg, 1.0 / nstep,
+                tmp, True, True)
+            assert out >= 0
+        r0 = r1
+    return g, top[0]
+
+
+def _exact_counts(g, c0):
+    """Steady injection (total 1) for T_TOT, constant c0."""
+    x, w = np.polynomial.legendre.leggauss(400)
+    tau, w = (x + 1) * 0.5 * T_TOT, w * 0.5
+    edges = np.append(g.bin_min, g.bin_max[-1]) / fs.GEV
+    ex = np.expm1(-A_COMP * tau)[None, :]
+    inv = c0 * ex / A_COMP + (ex + 1.0) / edges[:, None]
+    src = np.where(inv > 0, 1.0 / np.maximum(inv, 1e-300), np.inf) * fs.GEV
+    above = (_frac_above(src) / _frac_above(np.array([LO]))[0] * w).sum(1)
+    above = np.where(src.min(1) >= HI, 0.0, above)
+    return above[:-1] - above[1:]
+
+
+def test_compression_shifts_power_law():
+    st, ref = _grid(), _grid()
+    inject_powerlaw(st, 1.0, LO, HI, 2.3)
+    inject_powerlaw(ref, 1.0, 2 * LO, 2 * HI, 2.3)
+    want = ref.number * st.number.sum() / ref.number.sum()
+    g, top = _steps(70, 0.0, False, start=st.number)
+    assert abs(g.number.sum() / want.sum() - 1) < 1e-12
+    assert abs(top / (2 * HI) - 1) < 1e-9
+    m = (g.bin_avg > 4 * LO) & (g.bin_avg < HI)
+    assert np.abs(g.number[m] / want[m] - 1).max() < 5e-3
+    jt = int(np.searchsorted(g.bin_max, 2 * HI))
+    assert np.abs(g.number[jt - 3:jt + 1] / want[jt - 3:jt + 1] - 1).max() < 0.06
+    assert g.number[jt + 1:].sum() == 0.0
+
+
+@pytest.mark.parametrize('e_bal', [20.0, 300.0])
+def test_compression_with_cooling(e_bal):
+    c0 = -A_COMP / (e_bal / fs.GEV)
+    g, _ = _steps(280, c0, True)
+    want = _exact_counts(g, c0)
+    assert abs(g.number.sum() - 1) < 1e-9
+    m = (g.bin_avg > LO) & (want > want.max() * 1e-8)
+    d = np.abs(g.number[m] / want[m] - 1)
+    assert np.median(d) < 1e-3 and d.max() < 0.07
+    j = int(np.searchsorted(g.bin_max, e_bal))
+    assert np.abs(g.number[j - 3:j + 4] / want[j - 3:j + 4] - 1).max() < 5e-3
+
+
+def test_compressed_source_runs_exact_step():
+    kw = dict(esn_51=1.0, mej=6.0, n_ism=1.0, braking_index=3.0,
+              tau_sd=3000.0, age=6000.0, e0_37=10.0, vel_psr=0.0, eta_g=0.0,
+              eta_b=0.01, e_min=1.0, e_max=1e6, e_break=1e3, p1=1.5, p2=2.5)
+    r = evolve_pwn(**kw, dyn_step=1)
+    assert min(d.vpwn for d in r.dyninfo) < 0
+    old = evolve_pwn(**kw, **OLD)
+    a, b = (np.asarray(x.electron_spectrum) for x in (old, r))
+    e = np.asarray(r.electron_energies)
+    m = (e > 10.0) & (e < 1e3)
+    assert np.abs(b[m] / a[m] - 1).max() < 0.02

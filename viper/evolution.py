@@ -239,7 +239,7 @@ def evolve_spectrum(
     n_elec_40: float, min_ic_bin: int, pow_ic_elec: np.ndarray,
     scratch: Optional[tuple] = None,
     remap: str = 'uniform', threshold_bin: str = 'edges',
-    dt_s: float = 0.0, e_top: float = 0.0,
+    dt_s: float = 0.0, top: Optional[np.ndarray] = None,
 ) -> tuple[float, float]:
     """Evolve the electron spectrum by one timestep.
 
@@ -250,17 +250,20 @@ def evolve_spectrum(
     Returns (new_energy_40, rad_loss_40).
     """
     if remap == 'cumulative':
-        # expansion only
-        if velocity > 0.0 and new_radius > old_radius and dt_s > 0.0:
+        if dt_s > 0.0 and new_radius > 0.0:
             nb = old_grid.n_bins
-            e, loss, ok = _xs.move_exact(
+            if top is None:
+                top = np.zeros(2)
+            e, loss, code = _xs.move_exact(
                 old_grid.bin_min, old_grid.bin_max, old_grid.bin_avg,
                 old_grid.log_avg, old_grid.number, new_grid.number,
                 new_grid.log_number, pow_ic_elec[:nb], bpwn, old_radius,
                 new_radius, velocity, dt_s, n_elec_40, min_ic_bin, _fs.GEV,
-                _fs.K, e_top)
-            if ok:
+                _fs.K, top)
+            if code == 1:
                 return e, loss
+            if code == 0:
+                top[0] = 0.0
         remap = 'powerlaw'
     if not HAS_NUMBA:
         return _evolve_spectrum_numpy(
@@ -979,10 +982,12 @@ def _inject_exact(grid, scratch, pl_e, mx_e, inject_cont, kT_max, bpwn,
     out = 0.0
     for i, (sg, en) in enumerate(parts):
         out = _xs.inject_exact(
-            grid.number, grid.log_number, grid.bin_avg, grid.log_avg,
-            pow_ic[:grid.n_bins], bpwn, old_rad, new_rad, dt_s, nelec_40,
-            min_ic_bin, _fs.GEV, _fs.K, *sg, en, tmp.number,
+            grid.number, grid.log_number, grid.bin_avg, grid.bin_max,
+            grid.log_avg, pow_ic[:grid.n_bins], bpwn, old_rad, new_rad, dt_s,
+            nelec_40, min_ic_bin, _fs.GEV, _fs.K, *sg, en, tmp.number,
             i == 0, i == len(parts) - 1)
+        if out < 0.0:
+            return -1.0
     return out
 
 
@@ -1957,6 +1962,7 @@ def evolve_pwn(
 
     _es_scratch = (np.empty(ne), np.empty(ne), np.empty(ne), np.empty(ne))
     _dep_scratch = (elec_grid.copy(), elec_grid.copy(), {})
+    _e_top = np.array([e_max if f_max <= 0 else 0.0, e_max])
 
     _ssc_last = None
 
@@ -2087,7 +2093,7 @@ def evolve_pwn(
             old_elec, elec_grid, bpwn_cool, old_rad_pwn, rad_pwn,
             vel_pwn, nelec_40, min_ic_bin_step, pow_ic_elec_step,
             scratch=_es_scratch, remap=remap, threshold_bin=threshold_bin,
-            dt_s=titer * C.yr, e_top=e_max if f_max <= 0 else 0.0,
+            dt_s=titer * C.yr, top=_e_top,
         )
 
         # Escape applied before fresh injection
@@ -2112,13 +2118,15 @@ def evolve_pwn(
         # Inject the step's particles
         _last_pl_e = pl_e
         _last_mx_e = mx_e
-        if (injection_credit == 'exact' and vel_pwn > 0.0
-                and rad_pwn > old_rad_pwn):
+        inj_e = -1.0
+        if injection_credit == 'exact':
             inj_e = _inject_exact(
                 elec_grid, _dep_scratch, pl_e, mx_e, _inject_continuous,
                 kT_max, bpwn_cool, old_rad_pwn, rad_pwn, titer * C.yr,
                 nelec_40, min_ic_bin_step, pow_ic_elec_step,
                 (injection_model, e_min, e_max, e_break, p1, p2))
+        if inj_e >= 0.0:
+            pass
         elif injection_credit != 'end':
             inj_e = _inject_aged(
                 elec_grid, _dep_scratch, pl_e, mx_e, _inject_continuous,

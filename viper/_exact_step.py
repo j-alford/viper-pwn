@@ -46,8 +46,12 @@ def _coef(log_avg, bin_avg, pow_ic, bpwn, nelec, log_old_r, min_ic, gev, k, c):
 @njit(cache=True, error_model='numpy')
 def move_exact(bin_min, bin_max, bin_avg, log_avg, number, new_number,
                new_log_number, pow_ic, bpwn, old_r, new_r, vel, dt, nelec,
-               min_ic, gev, k, e_top):
-    """Cumulative number shifted along the cooling path; expansion only."""
+               min_ic, gev, k, top):
+    """Cumulative number shifted along the loss path.
+
+    top[0]: highest electron energy [GeV], updated; 0 = unknown.
+    Returns energy, loss, code (1 done, 0 not done, 2 nothing to do).
+    """
     n = number.shape[0]
     ln_rr = np.log(new_r / old_r)
     rad_rat = old_r / new_r
@@ -59,10 +63,16 @@ def move_exact(bin_min, bin_max, bin_avg, log_avg, number, new_number,
     energy = 0.0
     loss = 0.0
     jtop = 0
+    a = ln_rr / dt
     for i in range(n):
         if not number[i] > 0.0:
             continue
         jtop = i
+        if vel <= 0.0:
+            avg = _e_after(dt, bin_avg[i] / gev, c[i], a) * gev
+            energy += number[i] * avg / gev
+            loss += max(rad_rat * bin_avg[i] - avg, 0.0) * number[i] / gev
+            continue
         if c[i] > 0.0:
             kk = c[i] * new_r * ln_rr * old_r / gev
             lo = max(min(a0 * bin_min[i] / (kk * bin_min[i] + b0), rad_rat_e * bin_min[i]), 0.0)
@@ -81,13 +91,22 @@ def move_exact(bin_min, bin_max, bin_avg, log_avg, number, new_number,
         rl = np.sqrt(rl_lo * rl_hi) if rl_lo > 0.0 and rl_hi > 0.0 else 0.5 * (rl_lo + rl_hi)
         energy += number[i] * avg / gev
         loss += rl * number[i] / gev
-    if jtop < 6 or jtop >= n - 1:
-        return energy, loss, False
+    e_inj = top[1]
+    if a < 0.0 and e_inj > 0.0:
+        ji = min(int(np.searchsorted(bin_max, e_inj)), n - 1)
+        if a + c[ji] * e_inj / gev < 0.0:
+            e_inj = _e_after(dt, e_inj / gev, c[ji], a) * gev
+    if jtop < 6:
+        if top[0] > 0.0:
+            top[0] = e_inj
+        return energy, loss, 2
+    if jtop >= n - 2:
+        return energy, loss, 0
 
     x0 = bin_max[jtop]
+    e_top = top[0]
     if e_top > bin_min[jtop] and e_top < x0:
         x0 = e_top
-    a = ln_rr / dt
     ns = jtop
     # node i = lower edge of bin jtop - i + 1; segment s = bin jtop - s
     z = np.empty(ns + 1)
@@ -129,12 +148,35 @@ def move_exact(bin_min, bin_max, bin_avg, log_avg, number, new_number,
         jb = jtop - i + 1
         xi = bin_min[jb] / gev
         m = i - 1
+        if a < 0.0:
+            ra = a + c[jb] * xi
+            rb = a + c[jb - 1] * xi
+            if ra < 0.0 and rb < 0.0:
+                if i == ns:
+                    F[i] = 0.0
+                    continue
+                dzg = -em * (1.0 / xi + c[jb - 1] / a)
+                if dzg >= z[i + 1] - z[i]:
+                    return energy, loss, 0
+                w = np.log1p(dzg / z[i]) / hx[i]
+                e = (D[i] * hx[i] * w * w * (3.0 - 2.0 * w)
+                     + hx[i] * sk[i] * w * (1.0 - w) * (1.0 - w)
+                     - hx[i] * sk[i + 1] * w * w * (1.0 - w))
+                up = M[i] * np.expm1(max(e, 0.0))
+                F[i] = -min(max(up, 0.0), number[jtop - i])
+                continue
+            if not (ra > 0.0 and rb >= 0.0):
+                F[i] = 0.0
+                continue
         dz = em * (1.0 / xi + c[jb] / a) if a != 0.0 else c[jb] * dt
         if dz > z[i] - z[i - 1]:
             while tv < i:
                 j2 = jtop - tv
                 hi_e = x0 / gev if tv == 0 else bin_min[j2 + 1] / gev
-                tw[tv + 1] = tw[tv] + _tcross(bin_min[j2] / gev, hi_e, c[j2], a)
+                tc = _tcross(bin_min[j2] / gev, hi_e, c[j2], a)
+                if not tc > 0.0:
+                    return energy, loss, 0
+                tw[tv + 1] = tw[tv] + tc
                 tv += 1
             tm = tw[i] - dt
             if tm <= 0.0:
@@ -159,8 +201,38 @@ def move_exact(bin_min, bin_max, bin_avg, log_avg, number, new_number,
         part = min(max(part, 0.0), number[jtop - m])
         F[i] = part + (M[i] - M[m + 1])
 
+    x0e = x0 / gev
+    up_top = 0.0
+    if a < 0.0 and a + c[jtop] * x0e < 0.0:
+        e_new = _e_after(dt, x0e, c[jtop], a) * gev
+        if e_new > bin_max[jtop]:
+            if e_new > bin_max[jtop + 1]:
+                return energy, loss, 0
+            es = _e_after(-dt, bin_max[jtop] / gev, c[jtop], a)
+            zs = 1.0 / es - inv0
+            if zs >= z[1]:
+                return energy, loss, 0
+            if zs > 0.0:
+                up_top = M[1] * np.exp(sk[1] * np.log(zs / z[1]))
+    else:
+        left = dt
+        e = x0e
+        for s in range(ns):
+            lo_e = bin_min[jtop - s] / gev
+            tc = _tcross(lo_e, e, c[jtop - s], a)
+            if not (tc > 0.0 and tc < left):
+                e = _e_after(left, e, c[jtop - s], a)
+                break
+            left -= tc
+            e = lo_e
+        e_new = e * gev
+    if e_top > 0.0:
+        top[0] = max(e_new, e_inj)
+    F[0] = -up_top
+
     for i in range(n):
         new_number[i] = 0.0
+    new_number[jtop + 1] = up_top
     for s in range(ns):
         v = number[jtop - s] - F[s + 1] + F[s]
         new_number[jtop - s] = v if v > 0.0 else 0.0
@@ -170,7 +242,7 @@ def move_exact(bin_min, bin_max, bin_avg, log_avg, number, new_number,
         new_log_number[i] = np.log10(new_number[i]) if new_number[i] > 0.0 else LOG_EMPTY
         grid_e += new_number[i] * bin_avg[i]
     energy = grid_e / gev
-    return energy, loss, True
+    return energy, loss, 1
 
 
 @njit(cache=True, error_model='numpy')
@@ -189,10 +261,10 @@ def _piece(ta, tb, t_hi, e_hi, e_lo, c, a, p_above, num, amp, sl):
 
 
 @njit(cache=True, error_model='numpy')
-def inject_exact(number, log_number, bin_avg, log_avg, pow_ic, bpwn, old_r,
-                 new_r, dt, nelec, min_ic, gev, k, sx, sbin, snum, ssl, samp,
-                 slw, sp, nlo, binnum, scale, tmp, first, last):
-    """Steady injection over the step, cooled exactly; expansion only."""
+def inject_exact(number, log_number, bin_avg, bin_max, log_avg, pow_ic, bpwn,
+                 old_r, new_r, dt, nelec, min_ic, gev, k, sx, sbin, snum, ssl,
+                 samp, slw, sp, nlo, binnum, scale, tmp, first, last):
+    """Steady injection over the step, moved along the loss path; -1 = not done."""
     n = number.shape[0]
     S = snum.shape[0]
     c = np.empty(n)
@@ -215,6 +287,29 @@ def inject_exact(number, log_number, bin_avg, log_avg, pow_ic, bpwn, old_r,
         xk = sx[kk] / gev
         cs = c[sbin[m]]
         rho = a + cs * xk
+        if a < 0.0:
+            cb = c[sbin[kk]] if kk < S else cs
+            rb = a + cb * xk
+            if rho < 0.0 and rb < 0.0:
+                if kk == S or snum[kk] == 0.0 or nlo[kk] < 1:
+                    continue
+                f = 1.0 + cb * xk / a
+                up = 0.0
+                for q in range(4):
+                    xd = -np.expm1(-a * dt * GX4[q]) * f
+                    lam = slw[kk] - np.log1p(-xd)
+                    if lam < 0.0:
+                        if kk + 1 < S and snum[kk + 1] > 0.0:
+                            return -1.0
+                        lam = 0.0
+                    up += GW4[q] * (snum[kk] - samp[kk] * lam * _g((1.0 - ssl[kk]) * lam))
+                if up > 0.0:
+                    up *= scale
+                    tmp[nlo[kk]] += up
+                    tmp[nlo[kk] - 1] -= up
+                continue
+            if not (rho > 0.0 and rb >= 0.0):
+                continue
         d = rho * dt
         g = 0.0
         if d * (1.0 + d) < 0.01 and d * (1.0 + d) < slw[m]:
@@ -238,7 +333,10 @@ def inject_exact(number, log_number, bin_avg, log_avg, pow_ic, bpwn, old_r,
                     hi_e = sx[tv] / gev
                     lo_e = sx[tv + 1] / gev
                     cc = c[sbin[tv]]
-                    tw[tv + 1] = tw[tv] + _tcross(lo_e, hi_e, cc, a)
+                    tc = _tcross(lo_e, hi_e, cc, a)
+                    if not tc > 0.0:
+                        return -1.0
+                    tw[tv + 1] = tw[tv] + tc
                     wc[tv + 1] = wc[tv] + _piece(tw[tv], tw[tv + 1], tw[tv], hi_e, lo_e, cc, a,
                                                  sp[tv], snum[tv], samp[tv], ssl[tv])
                     tv += 1
@@ -258,6 +356,31 @@ def inject_exact(number, log_number, bin_avg, log_avg, pow_ic, bpwn, old_r,
             g *= scale
             tmp[nlo[kk]] -= g
             tmp[nlo[kk] - 1] += g
+    if a < 0.0 and snum[0] > 0.0:
+        jb = sbin[0]
+        x0 = sx[0] / gev
+        c0 = c[jb]
+        ue = bin_max[jb] / gev
+        if a + c0 * x0 < 0.0 and a + c0 * ue < 0.0:
+            if jb + 1 >= n - 1 or _e_after(dt, x0, c0, a) * gev > bin_max[jb + 1]:
+                return -1.0
+            tb = -_tcross(x0, ue, c0, a) if ue > x0 * (1.0 + 1e-13) else 0.0
+            if tb < dt:
+                up = 0.0
+                e_lo = sx[1] / gev
+                for q in range(4):
+                    es = _e_after(-(tb + (dt - tb) * GX4[q]), ue, c0, a)
+                    lam = np.log(es / e_lo)
+                    if lam < 0.0:
+                        if S > 1 and snum[1] > 0.0:
+                            return -1.0
+                        lam = 0.0
+                    lam = min(lam, slw[0])
+                    up += GW4[q] * (snum[0] - samp[0] * lam * _g((1.0 - ssl[0]) * lam))
+                up *= scale * (dt - tb) / dt
+                if up > 0.0:
+                    tmp[jb + 1] += up
+                    tmp[jb] -= up
     if not last:
         return 0.0
     e = 0.0
