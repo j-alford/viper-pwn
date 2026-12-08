@@ -20,6 +20,15 @@ The `viper` command is installed with the package; fitting needs the
 `fit` or `nested` extra (see {doc}`install`).  `--ncores` sets the
 number of worker processes.
 
+A long fit can be left running after the terminal is closed:
+
+```bash
+viper my_source.py --ncores 8 --background
+```
+
+The command returns at once and prints the run folder; the output goes
+to `mcmc.log` (or `ns.log`) in that folder.
+
 ## The source file
 
 A source file is plain Python.  It defines these names:

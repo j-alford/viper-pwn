@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 COMMANDS = ('continue', 'monitor', 'stop')
 
@@ -23,6 +24,8 @@ options:
   --ncores N         worker processes (default: 8 for mcmc, 1 for nested)
   --outdir DIR       run folder for a new run
   --overwrite        discard the existing chain of that run folder
+  --background       keep running after the terminal closes; output
+                     goes to mcmc.log or ns.log in the run folder
   --steps N          continue: MCMC steps to add (default: FIT['nsteps'])
   --numba-threads N  nested: threads per process (default: cores / ncores)
   --plain            no colours
@@ -93,6 +96,7 @@ def _options(prog, target, steps=False):
     p.add_argument('--ncores', type=int, default=None)
     p.add_argument('--numba-threads', type=int, default=None)
     p.add_argument('--plain', action='store_true')
+    p.add_argument('--background', action='store_true')
     if steps:
         p.add_argument('--steps', type=int, default=None)
     else:
@@ -108,6 +112,56 @@ def _sampler_args(a, kind):
     if kind == 'nested' and a.numba_threads is not None:
         out += ['--numba-threads', str(a.numba_threads)]
     return out
+
+
+def _tail(path, start, n=15):
+    with open(path, errors='replace') as f:
+        f.seek(start)
+        return f.read().splitlines()[-n:]
+
+
+def _background(argv, kind, run, a, wait=120.0):
+    """Start the same command detached, logging to the run folder."""
+    os.makedirs(run, exist_ok=True)
+    log = os.path.join(run, 'mcmc.log' if kind == 'mcmc' else 'ns.log')
+    pid_file = os.path.join(run, 'mcmc.pid' if kind == 'mcmc' else 'ns.pid')
+    env = dict(os.environ, PYTHONUNBUFFERED='1')
+    env.setdefault('NUMBA_NUM_THREADS',
+                   str(_nested_threads(a) if kind == 'nested' else 1))
+    cmd = [sys.executable, '-m', 'viper',
+           *[x for x in argv if x != '--background']]
+    start = os.path.getsize(log) if os.path.isfile(log) else 0
+    detach = ({'creationflags': subprocess.DETACHED_PROCESS
+               | subprocess.CREATE_NEW_PROCESS_GROUP}
+              if os.name == 'nt' else {'start_new_session': True})
+    with open(log, 'a') as out:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, env=env, **detach)
+
+    def started():
+        try:
+            return int(open(pid_file).read().strip()) == proc.pid
+        except (OSError, ValueError):
+            return False
+
+    end = time.time() + wait
+    while time.time() < end and proc.poll() is None and not started():
+        time.sleep(0.2)
+    code = proc.poll()
+    if code is not None and not started():
+        if code == 0:
+            print(f"Finished already.  Log: {log}")
+            return 0
+        print("The run did not start:")
+        for line in _tail(log, start):
+            print(f"  {line}")
+        return code or 1
+    print(f"Running in the background (PID {proc.pid})")
+    print(f"  Run folder: {run}")
+    print(f"  Log:        {log}")
+    print(f"  Watch:      viper monitor {run}")
+    print(f"  Stop:       viper stop {run}")
+    return 0
 
 
 def _mcmc(args):
@@ -142,6 +196,14 @@ def _source(argv, from_shell):
         except SourceError as e:
             print(e)
             return 2
+    if a.background:
+        if kind not in ('mcmc', 'nested'):
+            print("--background is for METHOD = 'mcmc' or 'nested'")
+            return 2
+        from viper.source import new_run_dir
+        run = a.outdir or new_run_dir(a.target)
+        extra = [] if a.outdir else ['--outdir', run]
+        return _background([*argv, *extra], kind, run, a)
     _set_threads(kind, a, argv, from_shell)
 
     if kind in ('mcmc', 'nested'):
@@ -169,6 +231,8 @@ def _continue(argv, from_shell):
         print(f"Nothing to continue in {a.target}: no chain.h5 and no "
               f"nested-sampling files.")
         return 2
+    if a.background:
+        return _background(argv, kind, a.target, a)
     _set_threads(kind, a, argv, from_shell)
     if kind == 'nested':
         return _nested([a.target, *_sampler_args(a, kind)])

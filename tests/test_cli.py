@@ -134,6 +134,51 @@ def test_mcmc_continue_monitor(tmp_path):
         assert 'F(1.4 GHz) [mJy]' in out.stdout
 
 
+def _wait_gone(path, seconds=300):
+    import time
+    end = time.time() + seconds
+    while path.exists() and time.time() < end:
+        time.sleep(0.5)
+    assert not path.exists()
+
+
+@pytest.mark.slow
+def test_background_run(tmp_path):
+    import emcee
+    path = _write(tmp_path, "METHOD = 'mcmc'\n"
+                  "FIT = {'nwalkers': 4, 'nsteps': 2}" + THREADS)
+    out = _viper(path, '--ncores', '1', '--background', cwd=tmp_path)
+    assert out.returncode == 0, out.stdout + out.stderr
+    run = tmp_path / 'results' / 'mysrc_run01'
+    assert 'results/mysrc_run01' in out.stdout.replace(os.sep, '/')
+    assert 'viper stop' in out.stdout
+    _wait_gone(run / 'mcmc.pid')
+    assert 'numba threads 1' in (run / 'mcmc.log').read_text()
+    assert np.load(run / 'best_theta.npy').shape == (2,)
+
+    out = _viper('continue', str(run), '--steps', '1', '--ncores', '1',
+                 '--background', cwd=tmp_path)
+    assert out.returncode == 0, out.stdout + out.stderr
+    _wait_gone(run / 'mcmc.pid')
+    assert emcee.backends.HDFBackend(str(run / 'chain.h5'),
+                                     read_only=True).iteration == 3
+
+
+def test_background_reports_a_failed_start(tmp_path):
+    path = _write(tmp_path, "METHOD = 'mcmc'\nFIT = {'nwalker': 4}")
+    out = _viper(path, '--background', cwd=tmp_path)
+    assert out.returncode != 0
+    assert 'did not start' in out.stdout
+    assert 'nwalker' in out.stdout
+
+
+def test_background_needs_a_fit(tmp_path):
+    path = _write(tmp_path, '')
+    out = _viper(path, '--background', cwd=tmp_path)
+    assert out.returncode == 2 and 'METHOD' in out.stdout
+    assert not (tmp_path / 'results').exists()
+
+
 def test_a_set_thread_count_is_kept(tmp_path):
     path = _write(tmp_path, "METHOD = 'mcmc'\nFIT = {'nwalker': 4}" + THREADS)
     out = _viper(path, cwd=tmp_path, threads=2)
