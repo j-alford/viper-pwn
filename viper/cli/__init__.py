@@ -14,6 +14,7 @@ usage: viper SOURCE.py [options]     run a source file
        viper continue RUN [options]  add MCMC steps, or resume nested sampling
        viper monitor [RUN]           status and residuals of a run
        viper stop RUN                stop a running fit
+       viper --version               print the installed version
 
 What 'viper SOURCE.py' does is set by METHOD in the source file:
   'single'  one model at the starting values (default); writes nothing

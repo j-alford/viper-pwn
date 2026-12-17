@@ -26,6 +26,7 @@ import time
 import numpy as np
 
 import emcee
+from viper import __version__
 from viper.fitting import (
     starting_positions,
     run_mcmc, log_probability, log_prior,
@@ -235,6 +236,7 @@ def main(argv=None, prog=None):
         start_run(args.target, outdir)
     if init_walkers:
         shutil.copy(init_walkers, os.path.join(outdir, 'init_walkers.npy'))
+    print(f"VIPER {__version__}")
     print(f"Run folder: {outdir}")
     os.environ['VIPER_SOURCE_FILE'] = os.path.abspath(snapshot_path(outdir))
 

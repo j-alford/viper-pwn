@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import viper
 import viper.constants as C
 from viper.source import (
     SNAPSHOT_NAME, SourceError, build_from_source, load_run, load_source,
@@ -296,6 +297,8 @@ def test_run_folder(tmp_path):
     copy = start_run(path, first)
     assert os.path.basename(copy) == SNAPSHOT_NAME
     assert open(copy).read() == open(path).read()
+    saved = Path(first, 'viper_version.txt').read_text()
+    assert saved == f'viper {viper.__version__}\n'
     assert new_run_dir(path, root=root) == os.path.join(root, 'mysrc_run02')
     os.makedirs(os.path.join(root, 'mysrc_run07_test'))
     os.makedirs(os.path.join(root, 'other_run12'))
@@ -353,7 +356,7 @@ def test_runner_end_to_end(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     run = tmp_path / 'results' / 'mysrc_run01'
     assert sorted(p.name for p in run.iterdir()) == [
-        'best_theta.npy', 'chain.h5', SNAPSHOT_NAME]
+        'best_theta.npy', 'chain.h5', SNAPSHOT_NAME, 'viper_version.txt']
     assert np.load(run / 'best_theta.npy').shape == (2,)
 
     out = _run_tool('run_mcmc.py', str(run), '--extend', '1',

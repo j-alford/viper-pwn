@@ -42,6 +42,7 @@ from .model import PWNModel
 from .observables import Observable
 
 SNAPSHOT_NAME = 'source.py'
+VERSION_NAME = 'viper_version.txt'
 
 SOURCE_NAMES = (
     'PULSAR', 'PERIOD', 'P_DOT', 'AGE', 'OBSERVABLES', 'PARAMETERS', 'FROZEN',
@@ -390,7 +391,7 @@ def snapshot_path(run_dir: str) -> str:
 
 
 def start_run(source_path: str, run_dir: str) -> str:
-    """Create ``run_dir`` and copy the source file into it.
+    """Create run_dir; save the source file and viper_version.txt in run_dir.
 
     Returns the path of the copy.
     """
@@ -398,6 +399,9 @@ def start_run(source_path: str, run_dir: str) -> str:
     dest = snapshot_path(run_dir)
     if os.path.abspath(source_path) != os.path.abspath(dest):
         shutil.copyfile(source_path, dest)
+    from . import __version__
+    with open(os.path.join(run_dir, VERSION_NAME), 'w') as f:
+        f.write(f'viper {__version__}\n')
     return dest
 
 

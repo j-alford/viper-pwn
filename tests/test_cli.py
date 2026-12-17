@@ -31,7 +31,7 @@ def test_usage(tmp_path):
     assert 'viper SOURCE.py' in out.stdout
     out = _viper('--help', cwd=tmp_path)
     assert out.returncode == 0
-    for word in ('continue', 'monitor', 'stop', 'METHOD'):
+    for word in ('continue', 'monitor', 'stop', '--version', 'METHOD'):
         assert word in out.stdout
     out = _viper('--version', cwd=tmp_path)
     assert out.returncode == 0 and out.stdout.startswith('viper ')
@@ -112,7 +112,7 @@ def test_mcmc_continue_monitor(tmp_path):
     assert 'numba threads 1' in out.stdout
     run = tmp_path / 'results' / 'mysrc_run01'
     assert sorted(p.name for p in run.iterdir()) == [
-        'best_theta.npy', 'chain.h5', SNAPSHOT_NAME]
+        'best_theta.npy', 'chain.h5', SNAPSHOT_NAME, 'viper_version.txt']
     assert np.load(run / 'best_theta.npy').shape == (2,)
 
     def steps():

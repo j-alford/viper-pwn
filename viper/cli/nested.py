@@ -35,6 +35,7 @@ import os
 import sys
 import time
 
+from viper import __version__
 from viper.nested import run_nested, save_nested_results
 from viper.source import (
     SourceError, build_from_source, load_run, load_source, new_run_dir,
@@ -103,6 +104,7 @@ def main(argv=None, prog=None):
 
     if new_from_file:
         start_run(args.target, outdir)
+    print(f"VIPER {__version__}")
     print(f"Run folder: {outdir}")
     os.environ['VIPER_SOURCE_FILE'] = os.path.abspath(snapshot_path(outdir))
 
