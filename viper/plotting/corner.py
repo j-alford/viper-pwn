@@ -21,9 +21,9 @@ _PARAM_TEX = {
     'p2': r'$p_2$',
     'distance': r'$d$ [kpc]',
     'ic_temp_1': r'$T_{\rm IC,1}$ [K]',
-    'ic_norm_1': r'$u_{\rm IC,1}$',
+    'ic_norm_1': r'$u_{\rm IC,1}$ [eV cm$^{-3}$]',
     'ic_temp_2': r'$T_{\rm IC,2}$ [K]',
-    'ic_norm_2': r'$u_{\rm IC,2}$',
+    'ic_norm_2': r'$u_{\rm IC,2}$ [eV cm$^{-3}$]',
 }
 
 _PARAM_TEX_SHORT = {
@@ -56,6 +56,8 @@ _PARAM_UNIT_LABEL = {
     'distance': 'kpc',
     'ic_temp_1': 'K',
     'ic_temp_2': 'K',
+    'ic_norm_1': r'eV cm$^{-3}$',
+    'ic_norm_2': r'eV cm$^{-3}$',
 }
 
 _PARAM_SCALE = {
@@ -63,24 +65,34 @@ _PARAM_SCALE = {
     'distance': 1e-3,
 }
 
-_PARAM_TITLE_FMT = {
-    'esn': '.3f',
-    'mej': '.1f',
-    'n_ism': '.2f',
-    'braking_index': '.2f',
-    'tau_sd': '.0f',
-    'eta_b': '.1e',
-    'e_min': '.0f',
-    'e_max': '.0f',
-    'e_break': '.0f',
-    'p1': '.2f',
-    'p2': '.2f',
-    'distance': '.2f',
-    'ic_temp_1': '.0f',
-    'ic_norm_1': '.1e',
-    'ic_temp_2': '.0f',
-    'ic_norm_2': '.1e',
-}
+_INNER, _OUTER = 'xkcd:red', 'xkcd:salmon'
+_ORDER = ['esn', 'mej', 'n_ism', 'braking_index', 'tau_sd', 'age', 'i_ns',
+          'distance', 'eta_b', 'e_min', 'e_break', 'e_max', 'p1', 'p2',
+          'ic_temp_1', 'ic_norm_1', 'ic_temp_2', 'ic_norm_2']
+
+
+def _ticks(axis, rng, log, labelled):
+    from matplotlib.ticker import (MaxNLocator, FixedLocator, FixedFormatter,
+                                   NullFormatter)
+    if not log:
+        v = MaxNLocator(3).tick_values(*rng)
+        pad = 0.12 * (rng[1] - rng[0])
+        v = v[(v > rng[0] + pad) & (v < rng[1] - pad)]
+        axis.set_major_locator(FixedLocator(v))
+        if not labelled:
+            axis.set_major_formatter(NullFormatter())
+        return
+    pad = 0.04 * (rng[1] - rng[0])
+    for mant in ((1,), (1, 3), (1, 2, 5)):
+        v = np.array([m * 10.0 ** k for k in range(-12, 13) for m in mant])
+        v = v[(np.log10(v) > rng[0] + pad) & (np.log10(v) < rng[1] - pad)]
+        if len(v) >= 2:
+            break
+    if len(v) > 4:
+        v = v[::int(np.ceil(len(v) / 4))]
+    axis.set_major_locator(FixedLocator(np.log10(v)))
+    axis.set_major_formatter(FixedFormatter([f'{x:g}' for x in v])
+                             if labelled else NullFormatter())
 
 
 def plot_corner(h5file, config, burn_frac=0.2, params=None,
@@ -98,7 +110,7 @@ def plot_corner(h5file, config, burn_frac=0.2, params=None,
     params : list of str, optional
         Subset of parameter names to plot. None for all.
     figsize : tuple, optional
-        Figure size. Defaults to (20, 20) for all or (12, 12) for subset.
+        Figure size in inches.
     save : str, optional
         Path to save the figure.
     chi2_cut : float, optional
@@ -145,51 +157,90 @@ def plot_corner(h5file, config, burn_frac=0.2, params=None,
 
     all_names = config.param_names
     all_labels = [_PARAM_TEX.get(n, n) for n in all_names]
+    units = dict(_PARAM_UNIT_LABEL)
+    for i, name in enumerate(all_names):
+        if name not in ('e_min', 'e_max', 'e_break'):
+            continue
+        gev = flat_phys[:, i] / _PARAM_SCALE.get(name, 1.0)
+        med = np.median(gev)
+        unit, f = (('PeV', 1e-6) if med >= 1e6 else
+                   ('TeV', 1e-3) if med >= 1e3 else ('GeV', 1.0))
+        flat_phys[:, i] = gev * f
+        units[name] = unit
+        all_labels[i] = f"{_PARAM_TEX_SHORT[name]} [{unit}]"
 
-    if params is not None:
-        idx = [all_names.index(n) for n in params]
-        flat_phys = flat_phys[:, idx]
-        labels = [all_labels[i] for i in idx]
-        names_used = [all_names[i] for i in idx]
-        default_size = (12, 12)
-    else:
-        labels = all_labels
-        names_used = list(all_names)
-        default_size = (20, 20)
-
-    ranges = []
-    for i in range(flat_phys.shape[1]):
-        lo, hi = np.percentile(flat_phys[:, i], [5, 95])
-        pad = (hi - lo) * 0.2
-        ranges.append((lo - pad, hi + pad))
-
-    defaults = dict(quantiles=[0.16, 0.5, 0.84], show_titles=False,
-                    max_n_ticks=3, labelpad=0.08,
-                    range=ranges, label_kwargs={'fontsize': 12})
-    defaults.update(corner_kwargs)
-
-    fig = corner.corner(flat_phys, labels=labels, **defaults)
-    fig.set_size_inches(figsize or default_size)
+    if params is None:
+        params = sorted(all_names, key=lambda n: (
+            _ORDER.index(n) if n in _ORDER else len(_ORDER)))
+    idx = [all_names.index(n) for n in params]
+    flat_phys = flat_phys[:, idx]
+    labels = [all_labels[i] for i in idx]
 
     ndim = flat_phys.shape[1]
-    axes = np.array(fig.axes).reshape(ndim, ndim)
-    for i, name in enumerate(names_used):
-        ax = axes[i, i]
-        q16, q50, q84 = np.percentile(flat_phys[:, i], [16, 50, 84])
-        fmt = _PARAM_TITLE_FMT.get(name, '.2f')
-        unit = _PARAM_UNIT_LABEL.get(name, '')
-        sym = _PARAM_TEX_SHORT.get(name, name)
-        up = q84 - q50
-        lo = q50 - q16
-        med_s = f"{q50:{fmt}}"
-        lo_s = f"{lo:{fmt}}"
-        up_s = f"{up:{fmt}}"
-        title_str = f"{sym} = ${med_s}_{{-{lo_s}}}^{{+{up_s}}}$"
-        if unit:
-            title_str += f" {unit}"
-        ax.set_title(title_str, fontsize=11, loc='right', pad=6)
+    lo, hi = np.percentile(flat_phys, [2.5, 97.5], axis=0)
+    logax = (lo > 0) & (hi > 5 * lo)
+    shown = np.where(logax, np.log10(np.where(flat_phys > 0, flat_phys, 1.0)),
+                     flat_phys)
+    ranges = []
+    for i in range(ndim):
+        a, b = np.percentile(shown[:, i], [1.0, 99.0])
+        pad = 0.08 * (b - a)
+        ranges.append((max(a - pad, shown[:, i].min()),
+                       min(b + pad, shown[:, i].max())))
 
-    if save:
-        fig.savefig(save, dpi=100, bbox_inches='tight')
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    style = {'font.family': 'serif', 'font.serif': ['CMU Serif', 'DejaVu Serif'],
+             'mathtext.fontset': 'cm', 'axes.unicode_minus': False,
+             'text.usetex': False}
+    defaults = dict(color='xkcd:red', bins=40, smooth=1.0,
+                    plot_datapoints=False, plot_density=False,
+                    levels=(0.393, 0.865), max_n_ticks=3, labelpad=0.1,
+                    range=ranges, label_kwargs={'fontsize': 14},
+                    contour_kwargs={'colors': [_OUTER, _INNER],
+                                    'linewidths': [1.2, 1.8]})
+    defaults.update(corner_kwargs)
+
+    with plt.rc_context(style):
+        side = 1.55 * ndim + 1.4
+        w, h = size = figsize or (side, side)
+        fig = corner.corner(shown, labels=labels,
+                            fig=plt.figure(figsize=size), **defaults)
+        fig.subplots_adjust(wspace=0, hspace=0, left=1.1 / w,
+                            bottom=1.1 / h, right=1 - 0.2 / w,
+                            top=1 - 0.3 / h)
+        axes = np.array(fig.axes).reshape(ndim, ndim)
+        for i, name in enumerate(params):
+            q16, q50, q84 = np.percentile(flat_phys[:, i], [16, 50, 84])
+            half = max(0.5 * (q84 - q16), 1e-300)
+            d = 1 - int(np.round(np.log10(half) - 0.2))
+            r = lambda v: f"{round(v, d):.{max(d, 0)}f}"
+            title = (f"${r(q50)}^{{+{r(q84 - q50)}}}"
+                     f"_{{-{r(q50 - q16)}}}$")
+            unit = units.get(name, '')
+            if unit:
+                title += f" {unit}"
+            axes[i, i].set_title(title, fontsize=11, pad=5)
+            for j in range(ndim):
+                ax = axes[i, j]
+                if j > i:
+                    ax.set_visible(False)
+                    continue
+                ax.tick_params(labelsize=10, direction='in',
+                               top=j < i, right=j < i)
+                _ticks(ax.xaxis, ranges[j], logax[j], i == ndim - 1)
+                if j < i:
+                    _ticks(ax.yaxis, ranges[i], logax[i], j == 0)
+        fig.align_labels()
+        if ndim > 2:
+            lines = [Line2D([], [], color=_INNER, lw=1.8,
+                            label='39 % of samples'),
+                     Line2D([], [], color=_OUTER, lw=1.2,
+                            label='86 % of samples')]
+            fig.legend(handles=lines, loc='upper right',
+                       bbox_to_anchor=(0.97, 0.95), frameon=False,
+                       fontsize=min(16, 3 * ndim))
+        if save:
+            fig.savefig(save)
 
     return fig, flat_phys
